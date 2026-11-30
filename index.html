@@ -5414,6 +5414,106 @@
                     font-size: 15px;
                 }
             }
+
+            /* =====================================================================
+               SCROLL FIX — all devices (phones, tablets, laptops, desktops)
+               Unlayered on purpose: it overrides every @layer rule above.
+               ===================================================================== */
+
+            /* 1) ALL DEVICES — GPU-heavy effects that caused scroll jank on laptops/PCs
+                  and tab crashes on low-memory phones (iPhone XR etc.). */
+
+            /* Hero orbs: an 80px live blur on 3 huge layers → cheap radial gradients
+               (same soft-glow look, a fraction of the GPU memory). */
+            .aurora-orb {
+                filter: none;
+                will-change: auto;
+                background: radial-gradient(closest-side, var(--orb-c), transparent);
+            }
+            .orb-1 { --orb-c: var(--brand-600); }
+            .orb-2 { --orb-c: var(--aqua-500); }
+            .orb-3 { --orb-c: var(--amber-500); }
+
+            /* backdrop-filter re-blurs everything behind an element on every scroll frame
+               (sticky header, action bar, every product badge / quick-view button).
+               Remove it everywhere and make the bars near-opaque instead. */
+            *,
+            *::before,
+            *::after,
+            ::backdrop {
+                -webkit-backdrop-filter: none !important;
+                backdrop-filter: none !important;
+            }
+            .site-header,
+            .site-header.scrolled {
+                background: oklch(1 0 0 / 0.97);
+            }
+            .mobile-actionbar {
+                background: oklch(1 0 0 / 0.98);
+            }
+            :root[data-theme="dark"] .site-header,
+            :root[data-theme="dark"] .site-header.scrolled,
+            :root[data-theme="dark"] .mobile-actionbar {
+                background: oklch(0.17 0.028 262 / 0.98);
+            }
+
+            /* Product cards had a 3D perspective() transform whose tilt vars (--rx/--ry)
+               are never set by JS — no visual effect, but one GPU layer per card. */
+            .product-card {
+                transform: none;
+            }
+
+            /* content-visibility:auto with a 1000px placeholder makes the page height change
+               while scrolling (Safari has no scroll anchoring → visible jumps; nav links to
+               #products / #faq / #contact landed in the wrong place). */
+            #products,
+            #faq,
+            #contact {
+                content-visibility: visible;
+                contain-intrinsic-size: none;
+            }
+
+            /* Sideways scroll / page wobble on browsers without overflow:clip
+               (Safari < 16, older Android WebViews). */
+            @supports not (overflow: clip) {
+                body {
+                    overflow-x: hidden;
+                }
+            }
+
+            /* 2) TOUCH DEVICES & SMALL SCREENS (phones + tablets) — drop remaining
+                  continuous animations / filters these GPUs can't afford while scrolling. */
+            @media (hover: none) and (pointer: coarse), (max-width: 768px) {
+                .aurora-orb,
+                .hero::after,
+                .product-image-container::before {
+                    animation: none !important;
+                }
+                .hero::after,
+                .product-spotlight {
+                    display: none;
+                }
+                .product-image {
+                    filter: none;
+                }
+            }
+
+            /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
+                  them from scrolling (scroll chaining) while they're open. */
+            @media (max-width: 640px) {
+                html:has(#cartPanel:not(.hidden)),
+                html:has(#assistantPanel:not(.hidden)) {
+                    overflow: hidden;
+                }
+            }
+
+            /* 4) Respect "reduce motion" on every device. */
+            @media (prefers-reduced-motion: reduce) {
+                .aurora-orb,
+                .hero::after {
+                    animation: none !important;
+                }
+            }
         </style>
         <script type="application/ld+json">
             {
