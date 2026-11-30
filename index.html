@@ -37,6 +37,23 @@
                 }
                 document.documentElement.dataset.theme = t;
             })();
+
+            // iOS CRASH FIX ("A problem repeatedly occurred on …", iPhone XR & other low-memory phones):
+            // every View Transition (theme toggle, dialog open/close, quick view, product search)
+            // rasterises full-screen snapshots on the GPU, which pushes the Safari tab over its
+            // memory limit. Disable the API on touch / small screens; every call site already
+            // checks `document.startViewTransition` and falls back to an instant update.
+            // Same media query as the "TOUCH DEVICES & SMALL SCREENS" CSS block.
+            (function () {
+                try {
+                    if (
+                        "startViewTransition" in document &&
+                        window.matchMedia("(hover: none) and (pointer: coarse), (max-width: 768px)").matches
+                    ) {
+                        document.startViewTransition = undefined;
+                    }
+                } catch (e) {}
+            })();
         </script>
         <meta name="referrer" content="strict-origin-when-cross-origin" />
         <meta name="mobile-web-app-capable" content="yes" />
@@ -4299,8 +4316,12 @@
                care routine, scroll-driven motion. Declared last, so it wins over
                every earlier layer without !important.
                ===================================================================== */
-            @view-transition {
-                navigation: auto;
+            /* Cross-page transitions snapshot the whole screen on every navigation — desktop only
+               (iOS crash fix, see the head script). */
+            @media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+                @view-transition {
+                    navigation: auto;
+                }
             }
 
             @layer y2027 {
@@ -5493,8 +5514,26 @@
                 .product-spotlight {
                     display: none;
                 }
-                .product-image {
+                .product-image,
+                .qv-media img {
                     filter: none;
+                }
+
+                /* iOS crash fix: remaining always-running animations each keep a GPU layer
+                   alive for the whole visit. */
+                .hero-chip-dot::after,
+                .hero-scroll-mouse span,
+                .ai-assistant-btn-ring {
+                    animation: none !important;
+                }
+                /* Full-hero mask-image needs an off-screen mask buffer the size of the hero;
+                   the 5%-opacity grid it fades is purely decorative. */
+                .hero-grid {
+                    display: none;
+                }
+                /* Three 420–520px orbs in a contain:strict layer — hide on phones. */
+                .hero-aurora {
+                    display: none;
                 }
             }
 
