@@ -5535,6 +5535,28 @@
                 .hero-aurora {
                     display: none;
                 }
+
+                /* iOS scroll crash fix (iPhone XR):
+                   - body min-height:100dvh changes every time Safari's toolbar collapses/expands
+                     mid-scroll → full-page relayout + repaint. svh is fixed (falls back to dvh).
+                   - Touch "sticky hover" fires while scrolling over cards → scale on the image
+                     + a 48px-blur box-shadow repaint per card. */
+                @supports (height: 100svh) {
+                    body {
+                        min-height: 100svh;
+                    }
+                }
+                .product-card:hover .product-image {
+                    scale: none;
+                }
+                .feature-card:not(.is-hero):hover,
+                .product-card:hover {
+                    box-shadow: var(--shadow-sm, 0 2px 6px oklch(0.5 0.15 260 / 0.08));
+                }
+                /* Fixed-position fly-to-cart element: drop-shadow filter = off-screen buffer. */
+                .pdf-flyer {
+                    filter: none;
+                }
             }
 
             /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
@@ -9308,6 +9330,11 @@
                     cards.forEach((c) => c.classList.add("scroll-reveal"));
                     return;
                 }
+                // iOS scroll crash fix: on phones/tablets (iPhone XR has no CSS scroll timelines)
+                // the JS fallback starts an opacity + translate transition on every card while the
+                // user is scrolling — each one is a temporary GPU layer on top of its freshly
+                // decoded product image. Show cards immediately on touch / small screens instead.
+                if (window.matchMedia("(hover: none) and (pointer: coarse), (max-width: 768px)").matches) return;
                 initScrollAnimations();
             }
 
