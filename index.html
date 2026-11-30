@@ -5573,6 +5573,23 @@
                 .assistant-panel.hidden {
                     display: none !important;
                 }
+
+                /* iOS crash fix (fast scroll + tap, iPhone XR):
+                   - Each product image faded in over 0.5s as it finished loading. Scrolling fast
+                     finishes several at once, and every fade is a temporary GPU layer on top of a
+                     freshly decoded full-size bitmap. Show images instantly instead.
+                   - Tapping during the scroll opened a dialog with an animated top-layer entry
+                     (opacity/scale + display/overlay allow-discrete + @starting-style) and a
+                     full-screen ::backdrop transition, while momentum scrolling was still
+                     compositing. Open and close dialogs instantly on touch devices. */
+                .product-image {
+                    transition: none !important;
+                }
+                dialog,
+                dialog::backdrop {
+                    transition: none !important;
+                    animation: none !important;
+                }
             }
 
             /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
@@ -9290,6 +9307,10 @@
             // Infinite decorative animations keep the GPU busy even when off-screen; pause them there.
             function initOffscreenAnimationPause() {
                 if (!("IntersectionObserver" in window)) return;
+                // On touch / small screens the hero & footer animations are already disabled in CSS,
+                // so toggling .anim-paused would only force a style recalc of those whole subtrees
+                // each time they cross the viewport mid-scroll.
+                if (IS_LOW_POWER_DEVICE) return;
                 const targets = document.querySelectorAll(".hero-gradient, .site-footer");
                 const obs = new IntersectionObserver((entries) =>
                     entries.forEach((entry) => entry.target.classList.toggle("anim-paused", !entry.isIntersecting))
