@@ -5557,6 +5557,22 @@
                 .pdf-flyer {
                     filter: none;
                 }
+
+                /* Mobile crash fix: tapping a nav link (Products / FAQ / Contact) smooth-scrolled
+                   across the whole ~14,000px page, so every lazy product image was fetched and
+                   decoded during the animation. Jump instantly instead — only images at the
+                   destination load. */
+                html {
+                    scroll-behavior: auto !important;
+                }
+
+                /* Mobile crash fix: the "hidden" cart & assistant bottom sheets stayed
+                   display:flex as full-width fixed layers (with a large shadow) the whole visit,
+                   re-composited on every scroll frame. Take them out of rendering when closed. */
+                .cart-panel.hidden,
+                .assistant-panel.hidden {
+                    display: none !important;
+                }
             }
 
             /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
@@ -9259,8 +9275,16 @@
                 });
             }
 
+            // Mobile crash fix (iPhone XR & other low-memory phones): treat every touch / small
+            // screen as "reduced motion". This one switch turns off the tap-time effects that
+            // spiked GPU memory on click — fly-to-cart (clones the full product image into a
+            // fixed will-change layer), the PDF flyer, button ripples, view transitions and
+            // smooth scrollTo/scrollIntoView (which streams every lazy image past the screen).
+            var IS_LOW_POWER_DEVICE = window.matchMedia(
+                "(hover: none) and (pointer: coarse), (max-width: 768px)"
+            ).matches;
             function prefersReducedMotion() {
-                return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                return IS_LOW_POWER_DEVICE || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
             }
 
             // Infinite decorative animations keep the GPU busy even when off-screen; pause them there.
