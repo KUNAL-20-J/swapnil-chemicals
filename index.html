@@ -1,3 +1,104 @@
+<?php
+// =====================================================================================
+// iOS CRASH FIX — "A problem repeatedly occurred on …" while scrolling (iPhone XR, 3 GB RAM).
+// Safari decodes every <img> at its FULL pixel size, whatever size it is shown at. A
+// 3000×3000 product photo = ~36 MB of RAM once decoded; with the 9 product photos used by
+// the cards, estimator, cart, quick view and search that pushes the tab past iOS's memory
+// limit and Safari kills it. The page now asks for ?thumb=<file> instead: a copy no larger
+// than 800 px (≤ 2.5 MB decoded), generated once with GD and cached in ./.thumbs/.
+// The originals are untouched (still used for SEO / JSON-LD). If GD or WebP support is
+// missing, or the cache folder isn't writable, the original file is served instead.
+// =====================================================================================
+if (isset($_GET['thumb'])) {
+    $scThumbName = basename((string) $_GET['thumb']);
+    $scThumbExt = strtolower(pathinfo($scThumbName, PATHINFO_EXTENSION));
+    $scThumbMime = ['webp' => 'image/webp', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'];
+    $scThumbSrc = __DIR__ . DIRECTORY_SEPARATOR . $scThumbName;
+
+    // Only image files that sit next to this page — no paths, no other file types.
+    if ($scThumbName === '' || !isset($scThumbMime[$scThumbExt]) || !is_file($scThumbSrc)) {
+        http_response_code(404);
+        exit;
+    }
+
+    $scThumbSend = static function (string $file, string $type, int $maxAge = 604800): void {
+        header('Content-Type: ' . $type);
+        header('Content-Length: ' . filesize($file));
+        header('Cache-Control: public, max-age=' . $maxAge);
+        header('X-Content-Type-Options: nosniff');
+        readfile($file);
+        exit;
+    };
+
+    $scThumbMax = 800;
+    $scThumbDir = __DIR__ . DIRECTORY_SEPARATOR . '.thumbs';
+    $scThumbFile = $scThumbDir . DIRECTORY_SEPARATOR
+        . md5($scThumbName . '|' . filemtime($scThumbSrc) . '|' . $scThumbMax) . '.webp';
+
+    if (is_file($scThumbFile)) {
+        $scThumbSend($scThumbFile, 'image/webp');
+    }
+
+    $scThumbInfo = @getimagesize($scThumbSrc);
+    $scThumbLoader = ['webp' => 'imagecreatefromwebp', 'jpg' => 'imagecreatefromjpeg', 'jpeg' => 'imagecreatefromjpeg', 'png' => 'imagecreatefrompng'][$scThumbExt];
+    if (
+        !$scThumbInfo
+        || ($scThumbInfo[0] <= $scThumbMax && $scThumbInfo[1] <= $scThumbMax) // already small
+        || !function_exists('imagewebp')
+        || !function_exists($scThumbLoader)
+    ) {
+        $scThumbSend($scThumbSrc, $scThumbMime[$scThumbExt]);
+    }
+
+    @ini_set('memory_limit', '512M'); // GD needs width × height × 4 bytes to read the original
+    $scThumbImg = @$scThumbLoader($scThumbSrc);
+    if (!$scThumbImg) {
+        $scThumbSend($scThumbSrc, $scThumbMime[$scThumbExt]);
+    }
+
+    // Phone JPEGs store rotation in EXIF; browsers apply it to the original, GD does not.
+    if (($scThumbExt === 'jpg' || $scThumbExt === 'jpeg') && function_exists('exif_read_data')) {
+        $scThumbExif = @exif_read_data($scThumbSrc);
+        $scThumbAngle = [3 => 180, 6 => -90, 8 => 90][(int) ($scThumbExif['Orientation'] ?? 1)] ?? 0;
+        if ($scThumbAngle !== 0) {
+            $scThumbRotated = imagerotate($scThumbImg, $scThumbAngle, 0);
+            if ($scThumbRotated) {
+                imagedestroy($scThumbImg);
+                $scThumbImg = $scThumbRotated;
+            }
+        }
+    }
+    $scThumbSrcW = imagesx($scThumbImg);
+    $scThumbSrcH = imagesy($scThumbImg);
+
+    $scThumbScale = min($scThumbMax / $scThumbSrcW, $scThumbMax / $scThumbSrcH);
+    $scThumbW = max(1, (int) round($scThumbSrcW * $scThumbScale));
+    $scThumbH = max(1, (int) round($scThumbSrcH * $scThumbScale));
+    $scThumbOut = imagecreatetruecolor($scThumbW, $scThumbH);
+    imagealphablending($scThumbOut, false); // keep transparent backgrounds transparent
+    imagesavealpha($scThumbOut, true);
+    imagecopyresampled($scThumbOut, $scThumbImg, 0, 0, 0, 0, $scThumbW, $scThumbH, $scThumbSrcW, $scThumbSrcH);
+    imagedestroy($scThumbImg);
+
+    if (!is_dir($scThumbDir)) {
+        @mkdir($scThumbDir, 0755, true);
+    }
+    $scThumbTmp = $scThumbFile . '.' . getmypid() . '.tmp';
+    if (is_dir($scThumbDir) && is_writable($scThumbDir) && @imagewebp($scThumbOut, $scThumbTmp, 82) && @rename($scThumbTmp, $scThumbFile)) {
+        imagedestroy($scThumbOut);
+        $scThumbSend($scThumbFile, 'image/webp');
+    }
+    @unlink($scThumbTmp);
+
+    // Cache folder not writable: still send the small version, just regenerate it next time.
+    header('Content-Type: image/webp');
+    header('Cache-Control: public, max-age=86400');
+    header('X-Content-Type-Options: nosniff');
+    imagewebp($scThumbOut, null, 82);
+    imagedestroy($scThumbOut);
+    exit;
+}
+?>
 <!doctype html>
 <!-- Automobile 28-11-26-->
 <html lang="en-IN" dir="ltr">
@@ -37,6 +138,9 @@
                 }
                 document.documentElement.dataset.theme = t;
             })();
+
+            // Set by PHP (top of this file): product images can be requested as small ?thumb= copies.
+            window.SC_THUMBS = <?= function_exists('imagewebp') ? 'true' : 'false' ?>;
 
             // iOS CRASH FIX ("A problem repeatedly occurred on …", iPhone XR & other low-memory phones):
             // every View Transition (theme toggle, dialog open/close, quick view, product search)
@@ -5619,6 +5723,33 @@
                 }
             }
 
+            /* 2c) iOS crash fix (iPhone XR) — the last hard-coded 40–70px blurred shadows (CTA panel,
+                   estimator result, glossy buttons) bypass the --shadow-* variables above, and the
+                   FAQ accordion animates height + content-visibility on every open. */
+            @media (hover: none) and (pointer: coarse), (max-width: 768px) {
+                .cta-panel,
+                .est-result {
+                    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), var(--shadow-lg);
+                }
+                .btn-primary,
+                .btn-primary:hover,
+                .btn-whatsapp,
+                .btn-whatsapp:hover {
+                    box-shadow: var(--shadow-md);
+                }
+                .site-header.scrolled {
+                    box-shadow: 0 1px 0 var(--border);
+                }
+                .faq-item::details-content {
+                    transition: none !important;
+                }
+                /* Tap highlight / sticky hover must not re-run lift transitions mid-scroll. */
+                .product-card,
+                .feature-card {
+                    transition: none !important;
+                }
+            }
+
             /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
                   them from scrolling (scroll chaining) while they're open. */
             @media (max-width: 640px) {
@@ -7169,6 +7300,16 @@
                     description: "Ultra soft Micro Towel",
                 },
             ];
+
+            // iOS crash fix (see the PHP block at the top): load ≤800px copies instead of the full-size
+            // photos everywhere a product image is shown (cards, estimator, cart, quick view, search,
+            // fly-to-cart). The original file name is kept so a failed thumbnail can fall back to it.
+            if (window.SC_THUMBS === true) {
+                products.forEach((p) => {
+                    p.originalImage = p.image;
+                    p.image = `?thumb=${encodeURIComponent(p.image)}`;
+                });
+            }
 
             // Default pack sizes for products that don't define their own qtyOptions.
             const LT_OPTIONS = [10, 35, 50];
@@ -9509,6 +9650,18 @@
                 "error",
                 ({ target }) => {
                     if (!(target instanceof HTMLImageElement)) return;
+                    // A ?thumb= copy failed to load: retry once with the original image file.
+                    if (!target.dataset.thumbRetried) {
+                        let original = null;
+                        try {
+                            original = new URL(target.src, location.href).searchParams.get("thumb");
+                        } catch {}
+                        if (original) {
+                            target.dataset.thumbRetried = "1";
+                            target.src = original;
+                            return;
+                        }
+                    }
                     if (target.matches(".product-image")) {
                         target.classList.add("is-broken"); // CSS hides it and reveals the fallback
                     } else if (target.dataset.fallbackIcon) {
