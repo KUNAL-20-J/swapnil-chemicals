@@ -1,104 +1,3 @@
-<?php
-// =====================================================================================
-// iOS CRASH FIX — "A problem repeatedly occurred on …" while scrolling (iPhone XR, 3 GB RAM).
-// Safari decodes every <img> at its FULL pixel size, whatever size it is shown at. A
-// 3000×3000 product photo = ~36 MB of RAM once decoded; with the 9 product photos used by
-// the cards, estimator, cart, quick view and search that pushes the tab past iOS's memory
-// limit and Safari kills it. The page now asks for ?thumb=<file> instead: a copy no larger
-// than 800 px (≤ 2.5 MB decoded), generated once with GD and cached in ./.thumbs/.
-// The originals are untouched (still used for SEO / JSON-LD). If GD or WebP support is
-// missing, or the cache folder isn't writable, the original file is served instead.
-// =====================================================================================
-if (isset($_GET['thumb'])) {
-    $scThumbName = basename((string) $_GET['thumb']);
-    $scThumbExt = strtolower(pathinfo($scThumbName, PATHINFO_EXTENSION));
-    $scThumbMime = ['webp' => 'image/webp', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'];
-    $scThumbSrc = __DIR__ . DIRECTORY_SEPARATOR . $scThumbName;
-
-    // Only image files that sit next to this page — no paths, no other file types.
-    if ($scThumbName === '' || !isset($scThumbMime[$scThumbExt]) || !is_file($scThumbSrc)) {
-        http_response_code(404);
-        exit;
-    }
-
-    $scThumbSend = static function (string $file, string $type, int $maxAge = 604800): void {
-        header('Content-Type: ' . $type);
-        header('Content-Length: ' . filesize($file));
-        header('Cache-Control: public, max-age=' . $maxAge);
-        header('X-Content-Type-Options: nosniff');
-        readfile($file);
-        exit;
-    };
-
-    $scThumbMax = 800;
-    $scThumbDir = __DIR__ . DIRECTORY_SEPARATOR . '.thumbs';
-    $scThumbFile = $scThumbDir . DIRECTORY_SEPARATOR
-        . md5($scThumbName . '|' . filemtime($scThumbSrc) . '|' . $scThumbMax) . '.webp';
-
-    if (is_file($scThumbFile)) {
-        $scThumbSend($scThumbFile, 'image/webp');
-    }
-
-    $scThumbInfo = @getimagesize($scThumbSrc);
-    $scThumbLoader = ['webp' => 'imagecreatefromwebp', 'jpg' => 'imagecreatefromjpeg', 'jpeg' => 'imagecreatefromjpeg', 'png' => 'imagecreatefrompng'][$scThumbExt];
-    if (
-        !$scThumbInfo
-        || ($scThumbInfo[0] <= $scThumbMax && $scThumbInfo[1] <= $scThumbMax) // already small
-        || !function_exists('imagewebp')
-        || !function_exists($scThumbLoader)
-    ) {
-        $scThumbSend($scThumbSrc, $scThumbMime[$scThumbExt]);
-    }
-
-    @ini_set('memory_limit', '512M'); // GD needs width × height × 4 bytes to read the original
-    $scThumbImg = @$scThumbLoader($scThumbSrc);
-    if (!$scThumbImg) {
-        $scThumbSend($scThumbSrc, $scThumbMime[$scThumbExt]);
-    }
-
-    // Phone JPEGs store rotation in EXIF; browsers apply it to the original, GD does not.
-    if (($scThumbExt === 'jpg' || $scThumbExt === 'jpeg') && function_exists('exif_read_data')) {
-        $scThumbExif = @exif_read_data($scThumbSrc);
-        $scThumbAngle = [3 => 180, 6 => -90, 8 => 90][(int) ($scThumbExif['Orientation'] ?? 1)] ?? 0;
-        if ($scThumbAngle !== 0) {
-            $scThumbRotated = imagerotate($scThumbImg, $scThumbAngle, 0);
-            if ($scThumbRotated) {
-                imagedestroy($scThumbImg);
-                $scThumbImg = $scThumbRotated;
-            }
-        }
-    }
-    $scThumbSrcW = imagesx($scThumbImg);
-    $scThumbSrcH = imagesy($scThumbImg);
-
-    $scThumbScale = min($scThumbMax / $scThumbSrcW, $scThumbMax / $scThumbSrcH);
-    $scThumbW = max(1, (int) round($scThumbSrcW * $scThumbScale));
-    $scThumbH = max(1, (int) round($scThumbSrcH * $scThumbScale));
-    $scThumbOut = imagecreatetruecolor($scThumbW, $scThumbH);
-    imagealphablending($scThumbOut, false); // keep transparent backgrounds transparent
-    imagesavealpha($scThumbOut, true);
-    imagecopyresampled($scThumbOut, $scThumbImg, 0, 0, 0, 0, $scThumbW, $scThumbH, $scThumbSrcW, $scThumbSrcH);
-    imagedestroy($scThumbImg);
-
-    if (!is_dir($scThumbDir)) {
-        @mkdir($scThumbDir, 0755, true);
-    }
-    $scThumbTmp = $scThumbFile . '.' . getmypid() . '.tmp';
-    if (is_dir($scThumbDir) && is_writable($scThumbDir) && @imagewebp($scThumbOut, $scThumbTmp, 82) && @rename($scThumbTmp, $scThumbFile)) {
-        imagedestroy($scThumbOut);
-        $scThumbSend($scThumbFile, 'image/webp');
-    }
-    @unlink($scThumbTmp);
-
-    // Cache folder not writable: still send the small version, just regenerate it next time.
-    header('Content-Type: image/webp');
-    header('Cache-Control: public, max-age=86400');
-    header('X-Content-Type-Options: nosniff');
-    imagewebp($scThumbOut, null, 82);
-    imagedestroy($scThumbOut);
-    exit;
-}
-?>
 <!doctype html>
 <!-- Automobile 28-11-26-->
 <html lang="en-IN" dir="ltr">
@@ -137,26 +36,6 @@ if (isset($_GET['thumb'])) {
                     t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
                 }
                 document.documentElement.dataset.theme = t;
-            })();
-
-            // Set by PHP (top of this file): product images can be requested as small ?thumb= copies.
-            window.SC_THUMBS = <?= function_exists('imagewebp') ? 'true' : 'false' ?>;
-
-            // iOS CRASH FIX ("A problem repeatedly occurred on …", iPhone XR & other low-memory phones):
-            // every View Transition (theme toggle, dialog open/close, quick view, product search)
-            // rasterises full-screen snapshots on the GPU, which pushes the Safari tab over its
-            // memory limit. Disable the API on touch / small screens; every call site already
-            // checks `document.startViewTransition` and falls back to an instant update.
-            // Same media query as the "TOUCH DEVICES & SMALL SCREENS" CSS block.
-            (function () {
-                try {
-                    if (
-                        "startViewTransition" in document &&
-                        window.matchMedia("(hover: none) and (pointer: coarse), (max-width: 768px)").matches
-                    ) {
-                        document.startViewTransition = undefined;
-                    }
-                } catch (e) {}
             })();
         </script>
         <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -1518,8 +1397,6 @@ if (isset($_GET['thumb'])) {
                     z-index: -2;
                     overflow: hidden;
                     pointer-events: none;
-                    /* Isolate the blurred orbs so their animation never triggers layout/paint elsewhere */
-                    contain: strict;
                 }
                 .aurora-orb {
                     position: absolute;
@@ -1527,8 +1404,6 @@ if (isset($_GET['thumb'])) {
                     filter: blur(80px);
                     opacity: 0.55;
                     animation: aurora-drift 22s ease-in-out infinite alternate;
-                    /* Keep each 80px-blurred orb on its own GPU layer: blur is drawn once, then only moved */
-                    will-change: translate, scale;
                 }
                 .orb-1 {
                     width: 520px;
@@ -4420,12 +4295,8 @@ if (isset($_GET['thumb'])) {
                care routine, scroll-driven motion. Declared last, so it wins over
                every earlier layer without !important.
                ===================================================================== */
-            /* Cross-page transitions snapshot the whole screen on every navigation — desktop only
-               (iOS crash fix, see the head script). */
-            @media (hover: hover) and (pointer: fine) and (min-width: 769px) {
-                @view-transition {
-                    navigation: auto;
-                }
+            @view-transition {
+                navigation: auto;
             }
 
             @layer y2027 {
@@ -5537,233 +5408,6 @@ if (isset($_GET['thumb'])) {
                 .hero-actions .btn {
                     padding: 13px 20px;
                     font-size: 15px;
-                }
-            }
-
-            /* =====================================================================
-               SCROLL FIX — all devices (phones, tablets, laptops, desktops)
-               Unlayered on purpose: it overrides every @layer rule above.
-               ===================================================================== */
-
-            /* 1) ALL DEVICES — GPU-heavy effects that caused scroll jank on laptops/PCs
-                  and tab crashes on low-memory phones (iPhone XR etc.). */
-
-            /* Hero orbs: an 80px live blur on 3 huge layers → cheap radial gradients
-               (same soft-glow look, a fraction of the GPU memory). */
-            .aurora-orb {
-                filter: none;
-                will-change: auto;
-                background: radial-gradient(closest-side, var(--orb-c), transparent);
-            }
-            .orb-1 { --orb-c: var(--brand-600); }
-            .orb-2 { --orb-c: var(--aqua-500); }
-            .orb-3 { --orb-c: var(--amber-500); }
-
-            /* backdrop-filter re-blurs everything behind an element on every scroll frame
-               (sticky header, action bar, every product badge / quick-view button).
-               Remove it everywhere and make the bars near-opaque instead. */
-            *,
-            *::before,
-            *::after,
-            ::backdrop {
-                -webkit-backdrop-filter: none !important;
-                backdrop-filter: none !important;
-            }
-            .site-header,
-            .site-header.scrolled {
-                background: oklch(1 0 0 / 0.97);
-            }
-            .mobile-actionbar {
-                background: oklch(1 0 0 / 0.98);
-            }
-            :root[data-theme="dark"] .site-header,
-            :root[data-theme="dark"] .site-header.scrolled,
-            :root[data-theme="dark"] .mobile-actionbar {
-                background: oklch(0.17 0.028 262 / 0.98);
-            }
-
-            /* Product cards had a 3D perspective() transform whose tilt vars (--rx/--ry)
-               are never set by JS — no visual effect, but one GPU layer per card. */
-            .product-card {
-                transform: none;
-            }
-
-            /* content-visibility:auto with a 1000px placeholder makes the page height change
-               while scrolling (Safari has no scroll anchoring → visible jumps; nav links to
-               #products / #faq / #contact landed in the wrong place). */
-            #products,
-            #faq,
-            #contact {
-                content-visibility: visible;
-                contain-intrinsic-size: none;
-            }
-
-            /* Sideways scroll / page wobble on browsers without overflow:clip
-               (Safari < 16, older Android WebViews). */
-            @supports not (overflow: clip) {
-                body {
-                    overflow-x: hidden;
-                }
-            }
-
-            /* 2) TOUCH DEVICES & SMALL SCREENS (phones + tablets) — drop remaining
-                  continuous animations / filters these GPUs can't afford while scrolling. */
-            @media (hover: none) and (pointer: coarse), (max-width: 768px) {
-                .aurora-orb,
-                .hero::after,
-                .product-image-container::before {
-                    animation: none !important;
-                }
-                .hero::after,
-                .product-spotlight {
-                    display: none;
-                }
-                .product-image,
-                .qv-media img {
-                    filter: none;
-                }
-
-                /* iOS crash fix: remaining always-running animations each keep a GPU layer
-                   alive for the whole visit. */
-                .hero-chip-dot::after,
-                .hero-scroll-mouse span,
-                .ai-assistant-btn-ring {
-                    animation: none !important;
-                }
-                /* Full-hero mask-image needs an off-screen mask buffer the size of the hero;
-                   the 5%-opacity grid it fades is purely decorative. */
-                .hero-grid {
-                    display: none;
-                }
-                /* Three 420–520px orbs in a contain:strict layer — hide on phones. */
-                .hero-aurora {
-                    display: none;
-                }
-
-                /* iOS scroll crash fix (iPhone XR):
-                   - body min-height:100dvh changes every time Safari's toolbar collapses/expands
-                     mid-scroll → full-page relayout + repaint. svh is fixed (falls back to dvh).
-                   - Touch "sticky hover" fires while scrolling over cards → scale on the image
-                     + a 48px-blur box-shadow repaint per card. */
-                @supports (height: 100svh) {
-                    body {
-                        min-height: 100svh;
-                    }
-                }
-                .product-card:hover .product-image {
-                    scale: none;
-                }
-                .feature-card:not(.is-hero):hover,
-                .product-card:hover {
-                    box-shadow: var(--shadow-sm, 0 2px 6px oklch(0.5 0.15 260 / 0.08));
-                }
-                /* Fixed-position fly-to-cart element: drop-shadow filter = off-screen buffer. */
-                .pdf-flyer {
-                    filter: none;
-                }
-
-                /* Mobile crash fix: tapping a nav link (Products / FAQ / Contact) smooth-scrolled
-                   across the whole ~14,000px page, so every lazy product image was fetched and
-                   decoded during the animation. Jump instantly instead — only images at the
-                   destination load. */
-                html {
-                    scroll-behavior: auto !important;
-                }
-
-                /* Mobile crash fix: the "hidden" cart & assistant bottom sheets stayed
-                   display:flex as full-width fixed layers (with a large shadow) the whole visit,
-                   re-composited on every scroll frame. Take them out of rendering when closed. */
-                .cart-panel.hidden,
-                .assistant-panel.hidden {
-                    display: none !important;
-                }
-
-                /* iOS crash fix (fast scroll + tap, iPhone XR):
-                   - Each product image faded in over 0.5s as it finished loading. Scrolling fast
-                     finishes several at once, and every fade is a temporary GPU layer on top of a
-                     freshly decoded full-size bitmap. Show images instantly instead.
-                   - Tapping during the scroll opened a dialog with an animated top-layer entry
-                     (opacity/scale + display/overlay allow-discrete + @starting-style) and a
-                     full-screen ::backdrop transition, while momentum scrolling was still
-                     compositing. Open and close dialogs instantly on touch devices. */
-                .product-image {
-                    transition: none !important;
-                }
-                dialog,
-                dialog::backdrop {
-                    transition: none !important;
-                    animation: none !important;
-                }
-            }
-
-            /* 2b) iOS "page reloads / jumps back to the top while scrolling" (iPhone XR, 3 GB RAM).
-                   That symptom is Safari's tab process being killed for using too much memory and
-                   then reloading the page. These remove the remaining per-scroll GPU cost. */
-            @media (hover: none) and (pointer: coarse), (max-width: 768px) {
-                /* 32–60px blurred shadows are rasterised into a large off-screen bitmap for every
-                   card / panel as it scrolls into view. Tight shadows look almost the same. */
-                :root {
-                    --shadow-md: 0 1px 2px oklch(0.2 0.03 262 / 0.05), 0 4px 12px oklch(0.2 0.03 262 / 0.09);
-                    --shadow-lg: 0 2px 4px oklch(0.2 0.03 262 / 0.07), 0 8px 20px oklch(0.2 0.03 262 / 0.13);
-                    --shadow-brand: 0 4px 12px oklch(0.55 0.2 260 / 0.3);
-                }
-                :root[data-theme="dark"] {
-                    --shadow-md: 0 1px 2px oklch(0 0 0 / 0.3), 0 4px 12px oklch(0 0 0 / 0.35);
-                    --shadow-lg: 0 2px 4px oklch(0 0 0 / 0.35), 0 8px 20px oklch(0 0 0 / 0.45);
-                }
-                /* Top scroll-progress bar: one more fixed layer repainted on every scroll frame,
-                   and on Safari < 26 its JS fallback forced a full layout every frame. */
-                .scroll-progress {
-                    display: none;
-                }
-                /* Mobile menu popover: open/close instantly, like the dialogs above. */
-                .mobile-nav,
-                .mobile-nav::backdrop {
-                    transition: none !important;
-                }
-            }
-
-            /* 2c) iOS crash fix (iPhone XR) — the last hard-coded 40–70px blurred shadows (CTA panel,
-                   estimator result, glossy buttons) bypass the --shadow-* variables above, and the
-                   FAQ accordion animates height + content-visibility on every open. */
-            @media (hover: none) and (pointer: coarse), (max-width: 768px) {
-                .cta-panel,
-                .est-result {
-                    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), var(--shadow-lg);
-                }
-                .btn-primary,
-                .btn-primary:hover,
-                .btn-whatsapp,
-                .btn-whatsapp:hover {
-                    box-shadow: var(--shadow-md);
-                }
-                .site-header.scrolled {
-                    box-shadow: 0 1px 0 var(--border);
-                }
-                .faq-item::details-content {
-                    transition: none !important;
-                }
-                /* Tap highlight / sticky hover must not re-run lift transitions mid-scroll. */
-                .product-card,
-                .feature-card {
-                    transition: none !important;
-                }
-            }
-
-            /* 3) PHONES — cart / assistant open as bottom sheets; stop the page behind
-                  them from scrolling (scroll chaining) while they're open. */
-            @media (max-width: 640px) {
-                html:has(#cartPanel:not(.hidden)),
-                html:has(#assistantPanel:not(.hidden)) {
-                    overflow: hidden;
-                }
-            }
-
-            /* 4) Respect "reduce motion" on every device. */
-            @media (prefers-reduced-motion: reduce) {
-                .aurora-orb,
-                .hero::after {
-                    animation: none !important;
                 }
             }
         </style>
@@ -7300,16 +6944,6 @@ if (isset($_GET['thumb'])) {
                     description: "Ultra soft Micro Towel",
                 },
             ];
-
-            // iOS crash fix (see the PHP block at the top): load ≤800px copies instead of the full-size
-            // photos everywhere a product image is shown (cards, estimator, cart, quick view, search,
-            // fly-to-cart). The original file name is kept so a failed thumbnail can fall back to it.
-            if (window.SC_THUMBS === true) {
-                products.forEach((p) => {
-                    p.originalImage = p.image;
-                    p.image = `?thumb=${encodeURIComponent(p.image)}`;
-                });
-            }
 
             // Default pack sizes for products that don't define their own qtyOptions.
             const LT_OPTIONS = [10, 35, 50];
@@ -9398,10 +9032,7 @@ if (isset($_GET['thumb'])) {
                 const header = document.querySelector("header.nav-blur");
                 const toTop = document.getElementById("scrollToTop");
                 const bar = document.getElementById("scrollProgress");
-                // The bar is hidden on touch / small screens (CSS 2b). Skip its per-frame update there:
-                // reading scrollHeight on every scroll frame forces a full-page layout on iOS.
-                const barNeedsJs =
-                    Boolean(bar) && !IS_LOW_POWER_DEVICE && getComputedStyle(bar).animationName === "none";
+                const barNeedsJs = Boolean(bar) && getComputedStyle(bar).animationName === "none";
                 let ticking = false;
 
                 const update = () => {
@@ -9463,25 +9094,13 @@ if (isset($_GET['thumb'])) {
                 });
             }
 
-            // Mobile crash fix (iPhone XR & other low-memory phones): treat every touch / small
-            // screen as "reduced motion". This one switch turns off the tap-time effects that
-            // spiked GPU memory on click — fly-to-cart (clones the full product image into a
-            // fixed will-change layer), the PDF flyer, button ripples, view transitions and
-            // smooth scrollTo/scrollIntoView (which streams every lazy image past the screen).
-            var IS_LOW_POWER_DEVICE = window.matchMedia(
-                "(hover: none) and (pointer: coarse), (max-width: 768px)"
-            ).matches;
             function prefersReducedMotion() {
-                return IS_LOW_POWER_DEVICE || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
             }
 
             // Infinite decorative animations keep the GPU busy even when off-screen; pause them there.
             function initOffscreenAnimationPause() {
                 if (!("IntersectionObserver" in window)) return;
-                // On touch / small screens the hero & footer animations are already disabled in CSS,
-                // so toggling .anim-paused would only force a style recalc of those whole subtrees
-                // each time they cross the viewport mid-scroll.
-                if (IS_LOW_POWER_DEVICE) return;
                 const targets = document.querySelectorAll(".hero-gradient, .site-footer");
                 const obs = new IntersectionObserver((entries) =>
                     entries.forEach((entry) => entry.target.classList.toggle("anim-paused", !entry.isIntersecting))
@@ -9546,11 +9165,6 @@ if (isset($_GET['thumb'])) {
                     cards.forEach((c) => c.classList.add("scroll-reveal"));
                     return;
                 }
-                // iOS scroll crash fix: on phones/tablets (iPhone XR has no CSS scroll timelines)
-                // the JS fallback starts an opacity + translate transition on every card while the
-                // user is scrolling — each one is a temporary GPU layer on top of its freshly
-                // decoded product image. Show cards immediately on touch / small screens instead.
-                if (window.matchMedia("(hover: none) and (pointer: coarse), (max-width: 768px)").matches) return;
                 initScrollAnimations();
             }
 
@@ -9650,18 +9264,6 @@ if (isset($_GET['thumb'])) {
                 "error",
                 ({ target }) => {
                     if (!(target instanceof HTMLImageElement)) return;
-                    // A ?thumb= copy failed to load: retry once with the original image file.
-                    if (!target.dataset.thumbRetried) {
-                        let original = null;
-                        try {
-                            original = new URL(target.src, location.href).searchParams.get("thumb");
-                        } catch {}
-                        if (original) {
-                            target.dataset.thumbRetried = "1";
-                            target.src = original;
-                            return;
-                        }
-                    }
                     if (target.matches(".product-image")) {
                         target.classList.add("is-broken"); // CSS hides it and reveals the fallback
                     } else if (target.dataset.fallbackIcon) {
