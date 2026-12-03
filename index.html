@@ -969,12 +969,8 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                     color: var(--aqua-300);
                 }
 
-                #products,
-                #faq,
-                #contact {
-                    content-visibility: auto;
-                    contain-intrinsic-size: auto 1000px;
-                }
+                /* SCROLL-FIX: content-visibility:auto removed from #products/#faq/#contact -
+                   sections rendered blank / jumped while scrolling (seen in Chrome 158 test). */
             }
 
             /* ---------------------------------------------------------- components */
@@ -2296,7 +2292,7 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                 /* Scroll-driven reveal (class added by JS when supported) */
                 /* Scroll-driven animations follow scroll position, not time, so the global
                    reduced-motion duration override doesn't stop them — gate them explicitly. */
-                @supports (animation-timeline: view()) {
+                @supports (animation-timeline: view()) and (scroll-fix: disabled) {
                     @media (prefers-reduced-motion: no-preference) {
                         .scroll-reveal {
                             animation: reveal linear both;
@@ -5037,7 +5033,7 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                 }
 
                 /* ---------------------------------------------------- scroll-driven reveals */
-                @supports (animation-timeline: view()) {
+                @supports (animation-timeline: view()) and (scroll-fix: disabled) {
                     @media (prefers-reduced-motion: no-preference) {
                         .y-reveal {
                             animation: y-rise linear both;
@@ -9213,12 +9209,9 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
             }
 
             function initCardReveal() {
-                const cards = document.querySelectorAll(".product-card, .feature-card");
-                if (window.CSS && CSS.supports && CSS.supports("animation-timeline: view()")) {
-                    cards.forEach((c) => c.classList.add("scroll-reveal"));
-                    return;
-                }
-                initScrollAnimations();
+                // SCROLL-FIX: scroll-reveal disabled. Cards are no longer hidden (opacity 0)
+                // until scrolled into view, so content always shows while scrolling.
+                // initScrollAnimations() is kept but intentionally not called.
             }
 
             // Closes the popover mobile menu once a link inside it is chosen.
