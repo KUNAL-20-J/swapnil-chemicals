@@ -5410,6 +5410,40 @@
                     font-size: 15px;
                 }
             }
+
+            /* ---------- Performance: phones / touch devices ----------
+               Animated blur orbs + backdrop-filter repaint every frame and make low-end
+               phones hang. Desktop keeps the full effects; here they become static/solid. */
+            @media (max-width: 768px), (pointer: coarse) {
+                .aurora-orb {
+                    animation: none;
+                    filter: blur(40px);
+                }
+                .hero::after {
+                    animation: none;
+                }
+                .site-header,
+                .mobile-actionbar,
+                .hero-stats div,
+                .btn-glass,
+                .product-badge,
+                .qv-btn,
+                .y-dialog::backdrop {
+                    -webkit-backdrop-filter: none;
+                    backdrop-filter: none;
+                }
+                /* Without blur, keep bars near-solid so text stays readable */
+                .site-header,
+                .site-header.scrolled,
+                .mobile-actionbar {
+                    background: oklch(1 0 0 / 0.97);
+                }
+                :root[data-theme="dark"] .site-header,
+                :root[data-theme="dark"] .site-header.scrolled,
+                :root[data-theme="dark"] .mobile-actionbar {
+                    background: oklch(0.17 0.028 262 / 0.97);
+                }
+            }
         </style>
         <script type="application/ld+json">
             {
