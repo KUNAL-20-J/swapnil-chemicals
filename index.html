@@ -5485,6 +5485,54 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                 .ai-assistant-btn-ring {
                     animation: none;
                 }
+
+                /* iOS-SCROLL-CRASH-FIX: the tab was killed while scrolling (not only when a
+                   dialog opened). These are the layers that stay alive during a scroll. */
+
+                /* 1. Every product card had transform: perspective() rotateX() rotateY().
+                      A 3D transform makes WebKit keep each card as its own GPU layer for good,
+                      even at 0deg, and no tilt script sets --rx/--ry anyway. */
+                .product-card {
+                    transform: none;
+                    transition:
+                        box-shadow var(--dur) var(--ease-out),
+                        border-color var(--dur);
+                }
+                /* Hover-only cursor spotlight: no cursor on a phone */
+                .product-spotlight {
+                    display: none;
+                }
+                /* iOS keeps :hover "stuck" on the last card tapped while scrolling, which
+                   left a scaled image and a large blurred shadow layer behind. */
+                .product-card:hover .product-image {
+                    scale: none;
+                }
+                .product-card:hover,
+                .feature-card:not(.is-hero):hover {
+                    box-shadow:
+                        inset 0 1px 0 var(--highlight),
+                        var(--shadow-sm);
+                }
+
+                /* 2. Skeleton pulse runs forever on any card whose photo is slow or never
+                      fires "load", repainting each card as it scrolls into view. */
+                .product-image-container::before {
+                    animation: none;
+                }
+
+                /* 3. Full-hero mask-image needs an extra off-screen buffer the size of the hero. */
+                .hero-grid {
+                    display: none;
+                }
+
+                /* 4. CSS scroll-timeline progress bar: drive it from the existing passive,
+                      rAF-throttled JS fallback instead (initScrollEffects detects
+                      animation-name "none" and switches over automatically). */
+                .scroll-progress {
+                    animation: none;
+                    scale: none;
+                    transform: scaleX(0);
+                }
             }
             /* iOS-CRASH-FIX: no full-page snapshot transitions on phones */
             @media (max-width: 768px), (pointer: coarse) {
