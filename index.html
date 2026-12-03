@@ -1,4 +1,73 @@
 <?php
+// iOS-SCROLL-CRASH-FIX: product photos are served through here, downscaled to at most
+// 800 px. iPhone WebKit decodes every image at its FULL pixel size (a 4000x4000 photo is
+// ~64 MB in memory even when shown at 300 px); scrolling fast decodes them all at once and
+// the tab is killed ("Can't open this page", or it reloads back to the top on an iPhone XR).
+// URL: index.php?img=<file name in this folder>. Output is cached on disk in thumbs-cache/.
+if (isset($_GET['img'])) {
+    $maxW = 800; // fixed, not taken from the request (no cache flooding)
+    $name = basename((string) $_GET['img']);
+    $src  = __DIR__ . DIRECTORY_SEPARATOR . $name;
+    // Whitelist: plain image file names that really exist inside this folder only.
+    if (!preg_match('/^[A-Za-z0-9 _().-]+\.(webp|png|jpe?g)$/i', $name)
+        || !is_file($src)
+        || strpos((string) realpath($src), (string) realpath(__DIR__)) !== 0) {
+        http_response_code(404);
+        exit;
+    }
+    $ext  = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    $mime = $ext === 'webp' ? 'image/webp' : ($ext === 'png' ? 'image/png' : 'image/jpeg');
+    $etag = '"' . md5($name . filemtime($src) . $maxW) . '"';
+    header('Cache-Control: public, max-age=2592000');
+    header('ETag: ' . $etag);
+    header('X-Content-Type-Options: nosniff');
+    if (trim($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) {
+        http_response_code(304);
+        exit;
+    }
+    $sendFile = function ($file, $type) {
+        header('Content-Type: ' . $type);
+        header('Content-Length: ' . filesize($file));
+        readfile($file);
+        exit;
+    };
+    $cacheDir  = __DIR__ . DIRECTORY_SEPARATOR . 'thumbs-cache';
+    $cacheFile = $cacheDir . DIRECTORY_SEPARATOR . trim($etag, '"') . '.webp';
+    if (is_file($cacheFile)) {
+        $sendFile($cacheFile, 'image/webp');
+    }
+    $info = @getimagesize($src);
+    $loader = ['webp' => 'imagecreatefromwebp', 'png' => 'imagecreatefrompng',
+               'jpg' => 'imagecreatefromjpeg', 'jpeg' => 'imagecreatefromjpeg'][$ext];
+    // Already small, or GD/WebP not available on this server: send the original unchanged.
+    if (!$info || $info[0] <= $maxW || !function_exists($loader) || !function_exists('imagewebp')) {
+        $sendFile($src, $mime);
+    }
+    @ini_set('memory_limit', '512M'); // one-time decode of the large original; result is cached
+    $im = @$loader($src);
+    if (!$im) {
+        $sendFile($src, $mime);
+    }
+    $newH  = (int) max(1, round($info[1] * $maxW / $info[0]));
+    $thumb = imagecreatetruecolor($maxW, $newH);
+    imagealphablending($thumb, false);
+    imagesavealpha($thumb, true);
+    imagefill($thumb, 0, 0, imagecolorallocatealpha($thumb, 0, 0, 0, 127));
+    imagecopyresampled($thumb, $im, 0, 0, 0, 0, $maxW, $newH, $info[0], $info[1]);
+    imagedestroy($im);
+    if (!is_dir($cacheDir)) {
+        @mkdir($cacheDir, 0755, true);
+    }
+    if (is_dir($cacheDir) && is_writable($cacheDir) && @imagewebp($thumb, $cacheFile, 82)) {
+        imagedestroy($thumb);
+        $sendFile($cacheFile, 'image/webp');
+    }
+    // Cache folder not writable: still send the small version, just regenerate it next time.
+    header('Content-Type: image/webp');
+    imagewebp($thumb, null, 82);
+    imagedestroy($thumb);
+    exit;
+}
 // PERF: this page is ~440 KB of inline HTML/CSS/JS. Compress it on the wire when the
 // server isn't already doing so (zlib.output_compression / mod_deflate set Content-Encoding).
 if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_sent()) {
@@ -7074,6 +7143,13 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                     description: "Ultra soft Micro Towel",
                 },
             ];
+
+            // iOS-SCROLL-CRASH-FIX: load every product photo through the PHP downscaler at the
+            // top of this file (max 800 px) instead of the full-size original. Cards, estimator,
+            // search, cart, quick view and enquiry all read product.image, so this covers them all.
+            products.forEach((p) => {
+                if (p.image && !p.image.startsWith("?img=")) p.image = `?img=${encodeURIComponent(p.image)}`;
+            });
 
             // Default pack sizes for products that don't define their own qtyOptions.
             const LT_OPTIONS = [10, 35, 50];
