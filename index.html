@@ -1,3 +1,10 @@
+<?php
+// PERF: this page is ~440 KB of inline HTML/CSS/JS. Compress it on the wire when the
+// server isn't already doing so (zlib.output_compression / mod_deflate set Content-Encoding).
+if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_sent()) {
+    ob_start('ob_gzhandler');
+}
+?>
 <!doctype html>
 <!-- Automobile 28-11-26-->
 <html lang="en-IN" dir="ltr">
@@ -1401,7 +1408,8 @@
                 .aurora-orb {
                     position: absolute;
                     border-radius: 50%;
-                    filter: blur(80px);
+                    /* PERF: gradient instead of filter: blur(80px) - no per-frame re-blur */
+                    background: radial-gradient(closest-side, var(--orb-c), transparent);
                     opacity: 0.55;
                     animation: aurora-drift 22s ease-in-out infinite alternate;
                 }
@@ -1410,14 +1418,14 @@
                     height: 520px;
                     top: -180px;
                     left: -120px;
-                    background: var(--brand-600);
+                    --orb-c: var(--brand-600);
                 }
                 .orb-2 {
                     width: 420px;
                     height: 420px;
                     top: 10%;
                     right: -120px;
-                    background: var(--aqua-500);
+                    --orb-c: var(--aqua-500);
                     opacity: 0.4;
                     animation-delay: -7s;
                 }
@@ -1426,7 +1434,7 @@
                     height: 360px;
                     bottom: -180px;
                     left: 40%;
-                    background: var(--amber-500);
+                    --orb-c: var(--amber-500);
                     opacity: 0.22;
                     animation-delay: -14s;
                 }
@@ -5411,13 +5419,24 @@
                 }
             }
 
+            /* ---------- Performance: all devices ----------
+               Backdrop blur on elements sitting over the animated hero (re-blurred every
+               frame) or repeated on every product card cost far more than they add. */
+            .hero-chip,
+            .hero-stats div,
+            .btn-glass,
+            .product-badge,
+            .qv-btn {
+                -webkit-backdrop-filter: none;
+                backdrop-filter: none;
+            }
+
             /* ---------- Performance: phones / touch devices ----------
                Animated blur orbs + backdrop-filter repaint every frame and make low-end
                phones hang. Desktop keeps the full effects; here they become static/solid. */
             @media (max-width: 768px), (pointer: coarse) {
                 .aurora-orb {
                     animation: none;
-                    filter: blur(40px);
                 }
                 .hero::after {
                     animation: none;
