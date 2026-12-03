@@ -5458,6 +5458,39 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                 :root[data-theme="dark"] .mobile-actionbar {
                     background: oklch(0.17 0.028 262 / 0.97);
                 }
+
+                /* iOS-CRASH-FIX: iPhone WebKit (Safari and Chrome on iOS) kills the tab
+                   ("A problem repeatedly occurred" / "Can't open this page" / auto-reload)
+                   when GPU memory runs out. A full-screen backdrop blur behind the
+                   add-to-cart / enquiry dialogs, plus filter layers on every product image,
+                   are the likely trigger on 3 GB devices such as the iPhone XR. */
+                dialog.sc-modal::backdrop,
+                .hero-chip,
+                .pdf-flyer {
+                    -webkit-backdrop-filter: none;
+                    backdrop-filter: none;
+                }
+                dialog.sc-modal::backdrop,
+                .y-dialog::backdrop {
+                    background: oklch(0.2 0.06 262 / 0.7);
+                }
+                .product-image,
+                .qv-media img,
+                .pdf-flyer {
+                    filter: none;
+                }
+                /* Infinite decorative loops keep layers repainting while scrolling */
+                .hero-chip-dot::after,
+                .hero-scroll-mouse span,
+                .ai-assistant-btn-ring {
+                    animation: none;
+                }
+            }
+            /* iOS-CRASH-FIX: no full-page snapshot transitions on phones */
+            @media (max-width: 768px), (pointer: coarse) {
+                @view-transition {
+                    navigation: none;
+                }
             }
         </style>
         <script type="application/ld+json">
@@ -7045,7 +7078,10 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
 
                 const sourceImg = card ? card.querySelector(".product-image") : null;
                 const cartBtn = document.querySelector(".cart-icon-btn");
-                if (!sourceImg || !cartBtn || prefersReducedMotion()) {
+                // iOS-CRASH-FIX: skip the fly-to-cart clone on phones — it adds a promoted image
+                // layer at the same moment the dialog opens, which tipped iPhones over their memory limit.
+                const isPhone = window.matchMedia("(max-width: 768px), (pointer: coarse)").matches;
+                if (!sourceImg || !cartBtn || isPhone || prefersReducedMotion()) {
                     commitToCart();
                     return;
                 }
@@ -8780,7 +8816,8 @@ if (extension_loaded('zlib') && !ini_get('zlib.output_compression') && !headers_
                 const modal = document.getElementById("enquiryModal");
                 if (!modal?.open) return;
                 const doClose = () => modal.close();
-                if (document.startViewTransition && !prefersReducedMotion()) {
+                const isPhone = window.matchMedia("(max-width: 768px), (pointer: coarse)").matches;
+                if (document.startViewTransition && !isPhone && !prefersReducedMotion()) {
                     document.startViewTransition(doClose);
                 } else {
                     doClose();
