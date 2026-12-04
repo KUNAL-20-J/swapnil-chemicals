@@ -7068,13 +7068,6 @@
                 },
             ];
 
-            // iOS-SCROLL-CRASH-FIX: load every product photo through the PHP downscaler at the
-            // top of this file (max 800 px) instead of the full-size original. Cards, estimator,
-            // search, cart, quick view and enquiry all read product.image, so this covers them all.
-            products.forEach((p) => {
-                if (p.image && !p.image.startsWith("?img=")) p.image = `?img=${encodeURIComponent(p.image)}`;
-            });
-
             // Default pack sizes for products that don't define their own qtyOptions.
             const LT_OPTIONS = [10, 35, 50];
             let cart = {};
