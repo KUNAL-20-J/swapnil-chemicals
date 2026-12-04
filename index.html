@@ -5527,6 +5527,56 @@
                     transform: scaleX(0);
                 }
             }
+
+            /* ---------- Performance: desktop Chrome / Safari too ----------
+               The fixes above were phone-only, so desktop still re-blurred the sticky header
+               on every scroll frame, ran 6 never-ending animations and kept a 3D GPU layer
+               + drop-shadow filter on every product card. Same look, far less repainting. */
+            /* 1. Frosted-glass blur behind the sticky header / dialogs: near-solid instead */
+            .site-header,
+            .mobile-actionbar,
+            .hero-chip,
+            .pdf-flyer,
+            dialog.sc-modal::backdrop,
+            .y-dialog::backdrop {
+                -webkit-backdrop-filter: none;
+                backdrop-filter: none;
+            }
+            .site-header,
+            .site-header.scrolled,
+            .mobile-actionbar {
+                background: oklch(1 0 0 / 0.97);
+            }
+            :root[data-theme="dark"] .site-header,
+            :root[data-theme="dark"] .site-header.scrolled,
+            :root[data-theme="dark"] .mobile-actionbar {
+                background: oklch(0.17 0.028 262 / 0.97);
+            }
+            dialog.sc-modal::backdrop,
+            .y-dialog::backdrop {
+                background: oklch(0.2 0.06 262 / 0.7);
+            }
+            /* 2. Infinite decorative animations (hero orbs, gloss sweep, pulses, skeleton) */
+            .aurora-orb,
+            .hero::after,
+            .hero-chip-dot::after,
+            .hero-scroll-mouse span,
+            .ai-assistant-btn-ring,
+            .product-image-container::before {
+                animation: none;
+            }
+            /* 3. Product cards: no permanent 3D layer, no per-image drop-shadow filter.
+                  Hover border/shadow glow is kept. */
+            .product-card {
+                transform: none;
+                transition:
+                    box-shadow var(--dur) var(--ease-out),
+                    border-color var(--dur);
+            }
+            .product-image,
+            .qv-media img {
+                filter: none;
+            }
             /* iOS-CRASH-FIX: no full-page snapshot transitions on phones */
             @media (max-width: 768px), (pointer: coarse) {
                 @view-transition {
