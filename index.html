@@ -5533,6 +5533,24 @@
                     scale: none;
                     transform: scaleX(0);
                 }
+
+                /* iOS-AUTO-REFRESH-FIX (10-12-26) */
+                /* 5. Pull-to-refresh: a fast flick back to the top overscrolls the page and
+                      Safari / Chrome on iOS reload it. Stop root overscroll (bounce + refresh). */
+                html,
+                body {
+                    overscroll-behavior-y: none;
+                }
+                /* 6. 100dvh changes every time the iOS toolbar shows/hides during a scroll,
+                      forcing a full-page relayout. svh is fixed (small viewport). */
+                body {
+                    min-height: 100svh;
+                }
+                /* 7. Last filter layers still alive on phones (showcase blobs, cart flyer). */
+                .dv-blob,
+                .pdf-flyer {
+                    filter: none;
+                }
             }
 
             /* ---------- Performance: desktop Chrome / Safari too ----------
