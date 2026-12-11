@@ -38,6 +38,111 @@
                 document.documentElement.dataset.theme = t;
             })();
         </script>
+        <script>
+            // iOS-MEMORY-FIX (11-12-26): Safari "A problem repeatedly occurred" / Chrome auto-reload
+            // on iPhone = the tab ran out of memory and iOS killed it. WebKit keeps every <img>
+            // decoded at its FULL pixel size (a 3000x3000 photo = ~36 MB) even when it is shown
+            // at 400px. On phones, each .webp is decoded once, one at a time, drawn onto a small
+            // canvas (max MAX_PX on the long side) and every <img> using it gets that small copy.
+            (function () {
+                if (!window.matchMedia || !matchMedia("(max-width: 768px), (pointer: coarse)").matches) return;
+                if (!window.MutationObserver || !window.URL || !URL.createObjectURL) return;
+
+                var MAX_PX = 800; // product images show at <= 400 CSS px; iPhone DPR 2 -> 800 px
+                var cache = {}; // original src -> Promise<src to use>
+                var queue = Promise.resolve(); // decode strictly one big image at a time
+
+                function shrink(src) {
+                    return new Promise(function (resolve) {
+                        var big = new Image();
+                        var done = function (url) {
+                            big.onload = big.onerror = null;
+                            big.removeAttribute("src"); // drop the full-size bitmap
+                            resolve(url);
+                        };
+                        big.onerror = function () {
+                            done(src); // let the real <img> fail so the existing fallbacks run
+                        };
+                        big.onload = function () {
+                            var w = big.naturalWidth,
+                                h = big.naturalHeight,
+                                longSide = Math.max(w, h);
+                            if (!longSide || longSide <= MAX_PX) return done(src); // already small
+                            var scale = MAX_PX / longSide;
+                            var canvas = document.createElement("canvas");
+                            canvas.width = Math.max(1, Math.round(w * scale));
+                            canvas.height = Math.max(1, Math.round(h * scale));
+                            try {
+                                canvas.getContext("2d").drawImage(big, 0, 0, canvas.width, canvas.height);
+                            } catch (e) {
+                                canvas.width = canvas.height = 0;
+                                return done(src);
+                            }
+                            big.removeAttribute("src");
+                            // PNG keeps transparent backgrounds (iOS cannot encode WebP from a canvas)
+                            try {
+                                canvas.toBlob(function (blob) {
+                                    canvas.width = canvas.height = 0; // free the canvas backing store
+                                    done(blob ? URL.createObjectURL(blob) : src);
+                                }, "image/png");
+                            } catch (e) {
+                                canvas.width = canvas.height = 0; // cross-origin image: keep original
+                                done(src);
+                            }
+                        };
+                        big.src = src;
+                    });
+                }
+
+                function smallUrl(src) {
+                    if (!cache[src]) {
+                        cache[src] = queue = queue.then(function () {
+                            return shrink(src);
+                        });
+                    }
+                    return cache[src];
+                }
+
+                function handle(img) {
+                    var src = img.getAttribute("src");
+                    if (!src || !/\.webp(\?|#|$)/i.test(src)) return;
+                    if (img.getAttribute("data-sc-done") === src) return; // we set this one ourselves
+                    var wasShown = img.complete && img.naturalWidth > 0;
+                    if (!wasShown) img.removeAttribute("src"); // stop the full-size decode
+                    smallUrl(src).then(function (url) {
+                        // The page may have pointed this <img> at another product meanwhile
+                        if (img.getAttribute("data-sc-orig") !== src) return;
+                        img.setAttribute("data-sc-done", url);
+                        img.src = url;
+                    });
+                    img.setAttribute("data-sc-orig", src);
+                }
+
+                function scan(node) {
+                    if (node.nodeType !== 1) return;
+                    if (node.tagName === "IMG") handle(node);
+                    else if (node.getElementsByTagName) {
+                        var imgs = node.getElementsByTagName("img");
+                        for (var i = 0; i < imgs.length; i++) handle(imgs[i]);
+                    }
+                }
+
+                // Sees parser-inserted markup, JS-rendered cards and later src changes
+                // (quick view, cart dialog, search thumbnails).
+                new MutationObserver(function (records) {
+                    for (var r = 0; r < records.length; r++) {
+                        var rec = records[r];
+                        if (rec.type === "attributes") scan(rec.target);
+                        else for (var n = 0; n < rec.addedNodes.length; n++) scan(rec.addedNodes[n]);
+                    }
+                }).observe(document.documentElement, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ["src"],
+                });
+            })();
+        </script>
         <meta name="referrer" content="strict-origin-when-cross-origin" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -63,7 +168,7 @@
 
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data:; manifest-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';"
+            content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob:; manifest-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self';"
         />
         <!-- frame-ancestors is deliberately absent: browsers ignore it in <meta> and log a console error.
              Clickjacking protection must be sent by the server as a response header, e.g.
@@ -5550,6 +5655,42 @@
                 .dv-blob,
                 .pdf-flyer {
                     filter: none;
+                }
+
+                /* iOS-MEMORY-FIX (11-12-26): "A problem repeatedly occurred" = out of memory.
+                   8. Purely decorative full-size layers in the hero: three 360-520px gradient
+                      orbs, a 60%-tall reflection and a shimmer layer 180% of the hero's width.
+                      The hero keeps its blue gradient background. */
+                .hero-aurora,
+                .hero::before,
+                .hero::after {
+                    display: none;
+                }
+                /* 9. Showcase decoration: big circles behind the device mockups */
+                .dv-blob {
+                    display: none;
+                }
+                /* 10. Large blurred shadows (30px offset / 80px blur) each need a big
+                       off-screen buffer. Small shadows look the same on a phone screen. */
+                .trade-card,
+                .dv-catalogue {
+                    box-shadow: var(--shadow-sm);
+                }
+                /* keep the device bezel ring (inset), drop only the big outer shadow */
+                .dv-tablet {
+                    box-shadow:
+                        0 0 0 0.3em #4b5563 inset,
+                        var(--shadow-sm);
+                }
+                .dv-phone {
+                    box-shadow:
+                        0 0 0 0.3em #374151 inset,
+                        var(--shadow-sm);
+                }
+                .dv-laptop-lid {
+                    box-shadow:
+                        0 0 0 0.25em #374151 inset,
+                        var(--shadow-sm);
                 }
             }
 
