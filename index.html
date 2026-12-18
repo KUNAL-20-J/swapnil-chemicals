@@ -4761,11 +4761,17 @@
                         overflow-y: auto;
                     }
                     .qv-media {
-                        min-height: 220px;
-                        padding: 20px;
+                        min-height: 260px;
+                        padding: 56px 12px 16px; /* top room for the close (×) button */
                     }
                     .qv-media img {
-                        max-width: 220px;
+                        /* Fill the blue area: full width, natural aspect ratio, capped height */
+                        width: 100%;
+                        max-width: 100%;
+                        height: auto;
+                        aspect-ratio: auto;
+                        max-height: 55dvh;
+                        border-radius: 12px;
                     }
                     .qv-body {
                         padding: 24px 20px 20px;
