@@ -3504,6 +3504,27 @@
                     pointer-events: none;
                     filter: drop-shadow(0 10px 18px oklch(0.2 0.03 262 / 0.35));
                 }
+                /* Fly-to-cart thumbnail (see flyToCart) */
+                .cart-flyer {
+                    position: fixed;
+                    z-index: 9999;
+                    width: 64px;
+                    height: 64px;
+                    margin: 0;
+                    border-radius: 9999px;
+                    overflow: hidden;
+                    background: #fff;
+                    border: 3px solid #fff;
+                    box-shadow: 0 10px 24px oklch(0.2 0.03 262 / 0.35);
+                    pointer-events: none;
+                }
+                .cart-flyer img {
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                    display: block;
+                }
+
                 .pdf-flyer::before {
                     content: "";
                     position: absolute;
@@ -8216,54 +8237,99 @@
                 };
 
                 const sourceImg = card ? card.querySelector(".product-image") : null;
-                const cartBtn = document.querySelector(".cart-icon-btn");
-                // iOS-CRASH-FIX: skip the fly-to-cart clone on phones — it adds a promoted image
-                // layer at the same moment the dialog opens, which tipped iPhones over their memory limit.
-                const isPhone = window.matchMedia("(max-width: 768px), (pointer: coarse)").matches;
-                if (!sourceImg || !cartBtn || isPhone || prefersReducedMotion()) {
+                const cartTarget = getVisibleCartTarget();
+                if (!sourceImg || !cartTarget || prefersReducedMotion()) {
                     commitToCart();
                     return;
                 }
-                flyToCart(sourceImg, cartBtn, commitToCart);
+                flyToCart(sourceImg, cartTarget, commitToCart);
             }
 
-            function flyToCart(sourceImg, cartBtn, onDone) {
-                const srcRect = sourceImg.getBoundingClientRect();
-                const destRect = cartBtn.getBoundingClientRect();
-                if (srcRect.width === 0 || srcRect.height === 0) {
-                    onDone();
-                    return;
+            // The header cart icon on desktop, the bottom action-bar "Cart" button on phones:
+            // whichever one is actually on screen.
+            function getVisibleCartTarget() {
+                const candidates = document.querySelectorAll(
+                    '.cart-icon-btn, .mobile-actionbar [data-action="toggle-cart"]'
+                );
+                for (const el of candidates) {
+                    const r = el.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden") return el;
                 }
+                return null;
+            }
 
-                const flyer = sourceImg.cloneNode(true);
-                flyer.removeAttribute("id");
-                flyer.style.cssText = `position:fixed;z-index:9999;margin:0;pointer-events:none;
-        left:${srcRect.left}px;top:${srcRect.top}px;width:${srcRect.width}px;height:${srcRect.height}px;
-        opacity:1;transform:translate(0,0) scale(1);transform-origin:top left;
-        transition:transform .55s cubic-bezier(0.34,0,0.64,1),opacity .55s ease;will-change:transform,opacity;`;
-                document.body.appendChild(flyer);
-
-                const destX = destRect.left + destRect.width / 2 - (srcRect.left + srcRect.width / 2);
-                const destY = destRect.top + destRect.height / 2 - (srcRect.top + srcRect.height / 2);
-
+            // Fly-to-cart: a small round thumbnail of the product arcs from the card image into the
+            // cart button, the cart icon bumps, then onDone() runs (adds to cart + opens the
+            // "Continue shopping / View cart" modal).
+            // iOS-CRASH-FIX kept: the flyer is a fixed 64px thumbnail, not a clone of the full card
+            // image, so it adds only a tiny layer and is safe on phones too.
+            function flyToCart(sourceImg, cartTarget, onDone) {
                 let finished = false;
                 const finish = () => {
                     if (finished) return;
                     finished = true;
-                    flyer.remove();
                     onDone();
                 };
-                flyer.addEventListener("transitionend", finish, {
-                    once: true,
-                });
-                setTimeout(finish, 650);
 
-                requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                        flyer.style.transform = `translate(${destX}px, ${destY}px) scale(0.12)`;
-                        flyer.style.opacity = "0.3";
-                    });
-                });
+                const srcRect = sourceImg.getBoundingClientRect();
+                const destRect = cartTarget.getBoundingClientRect();
+                if (
+                    srcRect.width === 0 ||
+                    srcRect.height === 0 ||
+                    typeof Element.prototype.animate !== "function"
+                ) {
+                    finish();
+                    return;
+                }
+
+                const SIZE = 64;
+                const flyer = document.createElement("div");
+                flyer.className = "cart-flyer";
+                flyer.setAttribute("aria-hidden", "true");
+                const img = document.createElement("img");
+                img.src = sourceImg.currentSrc || sourceImg.src;
+                img.alt = "";
+                img.decoding = "async";
+                flyer.appendChild(img);
+
+                // Start centred on the product image (clamped to the viewport if it's partly scrolled off).
+                const startCX = Math.min(Math.max(srcRect.left + srcRect.width / 2, SIZE), window.innerWidth - SIZE);
+                const startCY = Math.min(Math.max(srcRect.top + srcRect.height / 2, SIZE), window.innerHeight - SIZE);
+                const endCX = destRect.left + destRect.width / 2;
+                const endCY = destRect.top + destRect.height / 2;
+                flyer.style.left = `${startCX - SIZE / 2}px`;
+                flyer.style.top = `${startCY - SIZE / 2}px`;
+                document.body.appendChild(flyer);
+
+                const dx = endCX - startCX;
+                const dy = endCY - startCY;
+                // Arc: rise above the straighter of the two points, then drop into the cart.
+                const lift = Math.min(160, Math.max(70, Math.abs(dx) * 0.25));
+                const midY = Math.min(0, dy) - lift;
+
+                const animation = flyer.animate(
+                    [
+                        { transform: "translate(0px, 0px) scale(0.6)", opacity: 0 },
+                        { transform: "translate(0px, -12px) scale(1.15)", opacity: 1, offset: 0.15 },
+                        { transform: `translate(${dx * 0.5}px, ${midY}px) scale(0.9)`, opacity: 1, offset: 0.55 },
+                        { transform: `translate(${dx}px, ${dy}px) scale(0.2)`, opacity: 0.4 },
+                    ],
+                    { duration: 800, easing: "cubic-bezier(0.45, 0, 0.25, 1)", fill: "forwards" }
+                );
+
+                let landed = false;
+                const land = () => {
+                    if (landed) return;
+                    landed = true;
+                    flyer.remove();
+                    bumpElement(cartTarget);
+                    // Let the bump register before the modal covers the page.
+                    setTimeout(finish, 180);
+                };
+                animation.onfinish = land;
+                animation.oncancel = land;
+                // Safety net: never leave the click without adding to cart.
+                setTimeout(land, 1400);
             }
 
             function cartUnitLabel(product) {
